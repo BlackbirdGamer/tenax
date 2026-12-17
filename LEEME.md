@@ -56,3 +56,11 @@ Con la clave personal de Garmin puedes traer tus salidas, FC y VO2 máx a tu TEN
 - **En exterior** (desde v0.9.41): Configuración › Directos › *Emitir una salida en exterior*. Usa el GPS del móvil (pantalla encendida) y, en Android, el pulso del reloj por Bluetooth. En el canal aparece con la etiqueta *EXTERIOR* (el rodillo, *TENAX INDOOR*) y el recorrido se va dibujando. Con zona privada no se envía la posición a menos de 400 m del punto de salida.
 - **GPS, relojes y apps de seguimiento** (desde v0.9.46): Configuración › Directos › *Crear mi enlace para GPS y relojes*. El enlace `/live/push/<canal>/<clave>` acepta posiciones de Traccar Client (JSON), OsmAnd y GPSLogger (parámetros `lat`, `lon`, `altitude`) y del campo de datos de Garmin (carpeta `garmin/tenax-live`). Sin posiciones 20 s = «en pausa»; 5 min = fin de la salida.
 - Relojes y Edge de Garmin: Garmin no da a otras apps el LiveTrack; por eso TENAX tiene su propio campo de datos Connect IQ (`garmin/tenax-live`, tiempo real con Connect IQ 5 o superior).
+
+## Cuentas TENAX (datos en todos los aparatos)
+Desde v0.9.69 cada usuario puede crear una cuenta gratis para tener sus entrenos, rutas, datos personales, ajustes, tienda y logros en el PC, el iPad y el móvil.
+- Se entra **con Google** o con **usuario y contraseña** (sin correo; al crearla se da un código de recuperación). Otro aparato puede entrar con un **código de 8 letras** pedido desde uno con la sesión abierta.
+- El puente guarda los datos en un Durable Object por usuario (`UserVault`, ver `cuentas.js`); los códigos van en `PairRoom`. Hasta 200 MB por usuario; el plan gratis de Cloudflare tiene 5 GB en total.
+- No se suben los tokens de Strava ni la clave de dueño (`workerKey`).
+- **Lo que hace el dueño una vez:** crear en Google Cloud un ID de cliente web (Google Auth Platform › Clientes, orígenes `https://blackbirdgamer.github.io`, `http://localhost:8642`, `http://127.0.0.1:8642`) y poner ese ID en `GOOGLE_CLIENT_ID` de `wrangler.toml` (no es secreto). Sin él, solo funcionan usuario y contraseña.
+- Política de privacidad: https://blackbirdgamer.github.io/tenax-indoor/privacidad.html

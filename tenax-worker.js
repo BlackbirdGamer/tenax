@@ -9,9 +9,13 @@
 //   ALLOWED_ORIGIN        https://blackbirdgamer.github.io   (opcional; es el valor por defecto)
 //   GARMIN_API_KEY        opcional: tu clave personal de Garmin Connect (solo lee TU cuenta)
 //   APP_KEY               opcional: contraseña para usar las rutas de Garmin personal desde tu TENAX
+// Cuentas (cuentas.js): Durable Objects VAULT (UserVault) y PAIR (PairRoom); variable GOOGLE_CLIENT_ID (va en wrangler.toml, no es secreta).
 // TENAX Live (directos para espectadores): Durable Object LIVE (clase LiveLobby, ver wrangler.toml). No necesita secretos.
 //   Solo viajan datos ligeros (distancia, vatios, pulso, cadencia, velocidad y la ruta), nunca vídeo:
 //   la web «directo/» reconstruye la vista con ellos. Todo cabe en el plan gratuito de Cloudflare.
+
+import { handleAccount, UserVault, PairRoom } from './cuentas.js';
+export { UserVault, PairRoom };
 
 const GARMIN = 'https://personal.connectapi.garmin.com';
 const STRAVA = 'https://www.strava.com';
@@ -23,7 +27,7 @@ export default {
     const allowed = [env.ALLOWED_ORIGIN || 'https://blackbirdgamer.github.io', 'http://127.0.0.1:8642', 'http://localhost:8642'];
     const cors = {
       'Access-Control-Allow-Origin': allowed.includes(origin) ? origin : allowed[0],
-      'Access-Control-Allow-Headers': 'Content-Type, X-Tenax-Key, X-Strava-Token',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Tenax-Key, X-Strava-Token, Authorization',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Max-Age': '86400',
       Vary: 'Origin',
@@ -42,6 +46,10 @@ export default {
     }
     // Las rutas públicas (Strava) solo se atienden desde la propia app; las de Garmin personal, además, con APP_KEY
     if (!allowed.includes(origin)) return reply({ error: 'Origen no permitido' }, 403);
+    // Cuentas de usuario y datos sincronizados entre aparatos (ver cuentas.js)
+    if (path.startsWith('/acct/')) {
+      try { return await handleAccount(req, env, path, reply); } catch (e) { return reply({ error: 'Fallo del puente: ' + e.message }, 500); }
+    }
     const owner = !!env.APP_KEY && req.headers.get('X-Tenax-Key') === env.APP_KEY;
     if (path.startsWith('/garmin/') && !owner) return reply({ error: 'Clave de la app incorrecta' }, 401);
 
