@@ -121,7 +121,8 @@ export default {
         const r = await fetch(STRAVA + '/oauth/deauthorize', { method: 'POST', headers: { Authorization: 'Bearer ' + tok } });
         return reply({ ok: r.ok }, r.ok ? 200 : r.status);
       }
-      const s = path.match(/^\/strava\/api\/(uploads(?:\/\d+)?|athlete|athlete\/activities)$/);
+      // Solo lectura de lo del propio deportista: perfil, lista de salidas y la potencia/pulso de cada una (streams)
+      const s = path.match(/^\/strava\/api\/(uploads(?:\/\d+)?|athlete|athlete\/activities|activities\/\d+\/streams)$/);
       if (s) {
         const tok = req.headers.get('X-Strava-Token');
         if (!tok) return reply({ error: 'Falta el token de Strava' }, 401);
