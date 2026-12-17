@@ -1,0 +1,13 @@
+# Puente de TENAX Indoor (Strava, Garmin personal y TENAX Live). Plan gratuito de Cloudflare.
+name = "tenax"
+main = "tenax-worker.js"
+compatibility_date = "2025-09-01"
+
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveLobby"
+
+# Plan gratuito: los Durable Objects tienen que ser de tipo SQLite
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveLobby"]
