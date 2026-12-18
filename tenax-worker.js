@@ -539,8 +539,8 @@ export class LiveLobby {
     const now = Date.now();
     if (now - (a.cheerAt || 0) < 10000) return;
     ws.serializeAttachment({ ...a, cheerAt: now });
-    const raw = String(m.name || '');
-    const nm = /https?:|www\.|\.(com|es|net|org)\b|@/i.test(raw) ? '' : raw.replace(/[^\p{L}\p{N} .'-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16); // solo un nombre: sin enlaces ni símbolos
+    const rawName = String(m.name || '');
+    const nm = /https?:|www\.|\.(com|es|net|org)\b|@/i.test(rawName) ? '' : rawName.replace(/[^\p{L}\p{N} .'-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16); // solo un nombre: sin enlaces ni símbolos
     // Mensaje corto de una lista cerrada (0 ¡Ánimo! · 1 Suerte · 2 Ya lo tienes · 3 Qué animal · 4 Increíble ·
     // 5 Tiempazo · 6 Vas bien · 7 Vamos · 8 A tope · 9 Disfruta): solo viaja el número, sin texto libre
     const k = Math.max(0, Math.min(CHEER_MAX, Math.round(+m.k || 0)));
