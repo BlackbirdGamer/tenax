@@ -308,16 +308,19 @@ export class LiveLobby {
         if (ct.includes('json')) {
           const j = await req.json(), loc = j.location || j, c = loc.coords || loc;
           Object.assign(q, { lat: c.latitude ?? c.lat, lon: c.longitude ?? c.lon, alt: c.altitude ?? c.alt, speed: c.speed, hdg: c.heading ?? c.bearing ?? c.hdg,
-            hr: j.hr ?? loc.hr, p: j.p ?? j.power, cad: j.cad ?? j.cadence, dist: j.dist ?? j.distance, el: j.el ?? j.elapsed, src: j.src ?? q.src, acc: c.accuracy });
+            hr: j.hr ?? loc.hr, p: j.p ?? j.power, ts: j.t, cad: j.cad ?? j.cadence, dist: j.dist ?? j.distance, el: j.el ?? j.elapsed, src: j.src ?? q.src, acc: c.accuracy });
         } else if (ct.includes('form')) Object.assign(q, Object.fromEntries(new URLSearchParams(await req.text())));
       } catch { /* se usa lo que haya en la dirección */ }
     }
-    const lat = +(q.lat ?? q.latitude), lon = +(q.lon ?? q.longitude);
+    let lat = +(q.lat ?? q.latitude), lon = +(q.lon ?? q.longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (!lat && !lon)) return ok({ error: 'Faltan lat y lon' }, 400);
     if (this.appOnline(id)) return ok({ ok: true, note: 'La app TENAX ya está emitiendo en este canal' });
     if (+q.acc > 80) return ok({ ok: true, note: 'Posición poco precisa, ignorada' });
     const now = Date.now();
     let s = this.devs.get(id);
+    // Posición más vieja que la última recibida (el reloj antiguo manda cada 5 min una posición de hace unos segundos
+    // mientras Traccar manda la actual): no se usa, para que el ciclista no salte atrás ni sume distancia de más
+    if (s && s.lat != null && Number.isFinite(+q.ts) && +q.ts * 1000 < s.t - 2000) { lat = s.lat; lon = s.lon; }
     const src = String(q.src || (req.headers.get('User-Agent') || '').match(/traccar|osmand|gpslogger|garmin|locus/i)?.[0] || 'gps').toLowerCase().slice(0, 20);
     // Cada cuánto manda este dispositivo (el campo TENAX de los relojes antiguos solo puede cada 5 min)
     const every = Math.max(1, Math.min(600, Math.round(+q.every || 0))) || 0;
@@ -536,7 +539,8 @@ export class LiveLobby {
     const now = Date.now();
     if (now - (a.cheerAt || 0) < 10000) return;
     ws.serializeAttachment({ ...a, cheerAt: now });
-    const nm = String(m.name || '').replace(/[<>]/g, '').trim().slice(0, 16);
+    const raw = String(m.name || '');
+    const nm = /https?:|www\.|\.(com|es|net|org)\b|@/i.test(raw) ? '' : raw.replace(/[^\p{L}\p{N} .'-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16); // solo un nombre: sin enlaces ni símbolos
     // Mensaje corto de una lista cerrada (0 ¡Ánimo! · 1 Suerte · 2 Ya lo tienes · 3 Qué animal · 4 Increíble ·
     // 5 Tiempazo · 6 Vas bien · 7 Vamos · 8 A tope · 9 Disfruta): solo viaja el número, sin texto libre
     const k = Math.max(0, Math.min(CHEER_MAX, Math.round(+m.k || 0)));
