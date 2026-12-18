@@ -217,6 +217,50 @@ function snapRace(rr, lat, lon) {
   return pick;
 }
 
+// ---- Datos extra para el campo de datos TENAX del reloj (w=1): subida que viene y perfil por delante ----
+// Altura del track a una distancia (pts = [[lat,lon,ele,d],...] ordenados por d)
+function eleAt(P, d) {
+  let lo = 0, hi = P.length - 1;
+  if (d <= P[0][3]) return P[0][2];
+  if (d >= P[hi][3]) return P[hi][2];
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (P[m][3] <= d) lo = m; else hi = m; }
+  const a = P[lo], b = P[hi], L = b[3] - a[3];
+  if (a[2] == null || b[2] == null) return a[2] ?? b[2];
+  return L > 0 ? a[2] + ((d - a[3]) / L) * (b[2] - a[2]) : a[2];
+}
+// Un dispositivo que manda cada «every» segundos se da por terminado tras 5 min, o 3 envíos perdidos si es más lento
+const CHEER_MAX = 9;
+const endAfter = (s) => Math.max(5 * 60 * 1000, ((s?.every || 0) * 3 + 60) * 1000);
+function aheadInfo(P, rd) {
+  if (!(P?.length > 1) || P.every((q) => q[2] == null)) return {};
+  const total = P[P.length - 1][3], out = {};
+  // Perfil de los próximos 10 km (cada 400 m), en metros enteros
+  const pf = [];
+  for (let d = rd; d <= Math.min(total, rd + 10000) && pf.length < 26; d += 400) { const e = eleAt(P, d); pf.push(e == null ? 0 : Math.round(e)); }
+  if (pf.length > 2) { out.pf = pf; out.pd = 400; }
+  // Próxima subida (o la que estás subiendo): tramo que gana ≥ 25 m con media ≥ 3 % en los próximos 30 km
+  const step = 100, E = [];
+  for (let d = rd; d <= Math.min(total, rd + 30000); d += step) E.push(eleAt(P, d) ?? 0);
+  const g5 = (i) => (i + 5 < E.length ? (E[i + 5] - E[i]) / (5 * step) : 0);
+  for (let i = 0; i < E.length - 5; i++) {
+    if (g5(i) < 0.03) continue;
+    let top = i, j = i;
+    while (j < E.length - 1) { // sigue mientras no baje 15 m desde lo más alto ni pase 1 km sin ganar altura
+      j++;
+      if (E[j] > E[top]) top = j;
+      if (E[top] - E[j] > 15 || (j - top) * step > 1000) break;
+    }
+    while (i < top && E[i + 1] - E[i] < step * 0.01) i++; // empieza donde de verdad se empina
+    const gain = E[top] - E[i], len = (top - i) * step;
+    if (gain >= 25 && len > 0 && gain / len >= 0.03) {
+      out.cl = { i: i * step, l: len, g: Math.round((gain / len) * 1000), u: Math.round(gain) };
+      break;
+    }
+    i = Math.max(i, top);
+  }
+  return out;
+}
+
 export class LiveLobby {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -226,6 +270,7 @@ export class LiveLobby {
     this.trail = new Map();  // id -> recorrido en exterior [[lat,lon,alt,d],...]
     this.devs = new Map();   // id -> salida activa enviada por un GPS o reloj (sin app abierta)
     this.rr = new Map();     // id -> track de la carrera { pts, idx, rd } para situar las posiciones
+    this.cheers = new Map(); // id -> { n, nm } ánimos de los espectadores en esta salida
     ctx.blockConcurrencyWhile(async () => { // tras dormirse la sala, se recuperan las salidas de dispositivos
       for (const [k, v] of await ctx.storage.list({ prefix: 'ds:' })) this.devs.set(k.slice(3), v);
       for (const id of this.devs.keys()) { const tr = await ctx.storage.get('tr:' + id); if (tr) { tr.start = this.devs.get(id).start; this.trail.set(id, tr); } }
@@ -274,10 +319,14 @@ export class LiveLobby {
     const now = Date.now();
     let s = this.devs.get(id);
     const src = String(q.src || (req.headers.get('User-Agent') || '').match(/traccar|osmand|gpslogger|garmin|locus/i)?.[0] || 'gps').toLowerCase().slice(0, 20);
-    if (!s || now - s.seen > 10 * 60 * 1000) { // salida nueva (o vuelve tras más de 10 min parado)
+    // Cada cuánto manda este dispositivo (el campo TENAX de los relojes antiguos solo puede cada 5 min)
+    const every = Math.max(1, Math.min(600, Math.round(+q.every || 0))) || 0;
+    if (!s || now - s.seen > Math.max(10 * 60 * 1000, endAfter(s))) { // salida nueva (o vuelve tras mucho tiempo parado)
       s = { start: now, seen: now, d: 0, home: [lat, lon], src, lat: null, lon: null, t: 0, v: 0, hdg: 0, saved: 0 };
       const race = raceNow(prof.race, now) ? prof.race : null;
-      s.race = !!race; s.total = race ? +race.total || 0 : 0;
+      s.race = !!race; s.total = race ? +race.total || 0 : 0; s.ev = race ? race.event || race.name || '' : '';
+      this.cheers.delete(id);
+      s.name = race?.name || prof.name;
       const info = { mode: 'out', src, name: (race?.name || prof.name), kit: prof.kit, start: now,
         route: race ? { name: race.track, total: race.total, pts: race.pts } : { name: 'Salida en exterior', total: 0, pts: [] } };
       if (race) { info.race = cleanRace(race); this.rr.set(id, { pts: race.pts, idx: null, rd: 0 }); } else this.rr.delete(id);
@@ -300,6 +349,7 @@ export class LiveLobby {
     }
     if (Number.isFinite(+q.dist) && +q.dist > s.d) s.d = +q.dist; // el reloj sabe su distancia: manda la suya
     Object.assign(s, { lat, lon, t: now, seen: now, src });
+    if (every) s.every = every;
     const hid = prof.priv && !s.race && haversine(s.home[0], s.home[1], lat, lon) < 400;
     const altRaw = q.alt ?? q.altitude ?? q.ele, alt = altRaw == null || altRaw === '' || !Number.isFinite(+altRaw) ? null : Math.round(+altRaw);
     const st = { d: Math.round(s.d), p: Math.round(+q.p || 0), hr: Math.round(+q.hr || 0), cad: Math.round(+q.cad || 0), v: Math.round(s.v * 100) / 100, g: 0,
@@ -318,7 +368,39 @@ export class LiveLobby {
     if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(now + 30000);
     await this.pushList(false);
     // En carrera, el reloj enseña también los km que quedan
-    return ok({ ok: true, viewers: this.ctx.getWebSockets('w:' + id).length, ...(s.race && st.rd != null ? { rem: Math.max(0, Math.round((s.total || 0) - st.rd)) } : {}) });
+    const out = { ok: true, viewers: this.ctx.getWebSockets('w:' + id).length, ...(s.race && st.rd != null ? { rem: Math.max(0, Math.round((s.total || 0) - st.rd)) } : {}) };
+    if (q.w === '1') { // campo de datos TENAX: puesto, rivales, subida que viene, perfil y ánimos
+      if (s.race && st.rd != null) {
+        Object.assign(out, this.raceStanding(id, s.ev, st.rd, st.v));
+        Object.assign(out, aheadInfo(this.rr.get(id)?.pts, st.rd));
+      }
+      const ch = this.cheers.get(id) || s.ch;
+      out.ch = { n: ch?.n || 0, nm: ch?.nm || '', k: ch?.k || 0, q: ch?.q || [] };
+    }
+    return ok(out);
+  }
+
+  // Puesto entre los que corren el mismo evento ahora (app y dispositivos), y quién va delante y detrás
+  raceStanding(id, ev, rd, v) {
+    const key = String(ev || '').trim().toLowerCase();
+    if (!key) return {};
+    const all = new Map();
+    for (const ws of this.ctx.getWebSockets('rider')) {
+      const a = ws.deserializeAttachment();
+      if (a?.hello && a.race && String(a.ev || '').trim().toLowerCase() === key) all.set(a.id, { name: a.name, rd: this.last.get(a.id)?.rd || 0, v: this.last.get(a.id)?.v || 0 });
+    }
+    for (const [did, ds] of this.devs) {
+      if (all.has(did) || !ds.race || String(ds.ev || '').trim().toLowerCase() !== key) continue;
+      all.set(did, { name: ds.name || '', rd: ds.rd || 0, v: this.last.get(did)?.v || 0 });
+    }
+    all.set(id, { ...(all.get(id) || {}), rd, v });
+    const list = [...all.entries()].sort((x, y) => y[1].rd - x[1].rd);
+    const p = list.findIndex(([k]) => k === id);
+    const pace = Math.max(3, v || 0); // m/s para pasar metros a segundos
+    const out = { rk: { p: p + 1, n: list.length } };
+    if (p > 0) { const r = list[p - 1][1]; out.ah = { n: String(r.name || '').split(' ')[0].slice(0, 12), s: Math.round((r.rd - rd) / pace) }; }
+    if (p < list.length - 1) { const r = list[p + 1][1]; out.bh = { n: String(r.name || '').split(' ')[0].slice(0, 12), s: Math.round((rd - r.rd) / pace) }; }
+    return out;
   }
 
   // Cada 30 s: un dispositivo que lleva 20 s callado sale «en pausa»; a los 5 min la salida termina.
@@ -326,11 +408,11 @@ export class LiveLobby {
     const now = Date.now();
     for (const [id, s] of this.devs) {
       const quiet = now - s.seen;
-      if (quiet > 5 * 60 * 1000) {
+      if (quiet > endAfter(s)) {
         this.devs.delete(id); this.trail.delete(id);
         await this.ctx.storage.delete(['ds:' + id, 'tr:' + id]);
         await this.gone(id);
-      } else if (quiet > 20000) {
+      } else if (quiet > Math.max(20000, (s.every || 0) * 1500)) {
         const st = { d: s.d || 0, el: Math.round((s.seen - s.start) / 1000), ...(s.rd != null ? { rd: s.rd } : {}), ...(this.last.get(id) || {}), v: 0, pause: true };
         this.last.set(id, st);
         this.broadcast('w:' + id, { t: 's', id, ...st });
@@ -415,6 +497,7 @@ export class LiveLobby {
 
   async webSocketMessage(ws, raw) {
     const a = ws.deserializeAttachment();
+    if (a?.role === 'viewer' && a.watch && typeof raw === 'string' && raw.length < 300) return this.onCheer(ws, a, raw);
     if (a?.role !== 'rider' || typeof raw !== 'string' || raw.length > MAX_HELLO) return;
     let m;
     try { m = JSON.parse(raw); } catch { return; }
@@ -447,7 +530,7 @@ export class LiveLobby {
       if (race) { info.race = race; this.rr.set(a.id, { pts, idx: null, rd: this.trail.get(a.id)?.start === info.start ? this.last.get(a.id)?.rd || 0 : 0 }); } else this.rr.delete(a.id);
       await this.ctx.storage.put('h:' + a.id, info);
       // Salida nueva: recorrido vacío. Si es la misma salida que vuelve tras un corte de cobertura, se conserva.
-      if (this.trail.get(a.id)?.start !== info.start) { const tr = []; tr.start = info.start; this.trail.set(a.id, tr); }
+      if (this.trail.get(a.id)?.start !== info.start) { const tr = []; tr.start = info.start; this.trail.set(a.id, tr); this.cheers.delete(a.id); }
       ws.serializeAttachment({ ...a, hello: true, mode: info.mode, name: info.name, routeName: info.route.name, total: info.route.total, color: String(m.kit?.m || '').slice(0, 9), start: info.start,
         race: !!race, ev: race?.event || '', bib: race?.bib || '' });
       if (info.mode !== 'out') this.last.delete(a.id);
@@ -460,6 +543,28 @@ export class LiveLobby {
       this.trail.delete(a.id);
       await this.gone(a.id);
     }
+  }
+
+  // Un espectador anima al ciclista (como mucho uno cada 10 s por espectador). Lo ve el directo y lo nota el reloj.
+  async onCheer(ws, a, raw) {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m.t !== 'cheer' || !this.online(a.watch)) return;
+    const now = Date.now();
+    if (now - (a.cheerAt || 0) < 10000) return;
+    ws.serializeAttachment({ ...a, cheerAt: now });
+    const nm = String(m.name || '').replace(/[<>]/g, '').trim().slice(0, 16);
+    // Mensaje corto de una lista cerrada (0 ¡Ánimo! · 1 Suerte · 2 Ya lo tienes · 3 Qué animal · 4 Increíble ·
+    // 5 Tiempazo · 6 Vas bien · 7 Vamos · 8 A tope · 9 Disfruta): solo viaja el número, sin texto libre
+    const k = Math.max(0, Math.min(CHEER_MAX, Math.round(+m.k || 0)));
+    const c = this.cheers.get(a.watch) || { n: 0, nm: '', k: 0 };
+    c.n++; c.nm = nm; c.k = k;
+    c.q = [...(c.q || []), [c.n, k, nm]].slice(-8); // los últimos 8: el reloj los agrupa y enseña de uno en uno
+    this.cheers.set(a.watch, c);
+    const ds = this.devs.get(a.watch);
+    if (ds) { ds.ch = { ...c }; await this.ctx.storage.put('ds:' + a.watch, ds); }
+    const msg = { t: 'cheer', id: a.watch, n: c.n, name: nm, k };
+    this.broadcast('w:' + a.watch, msg);
+    for (const r of this.ctx.getWebSockets('r:' + a.watch)) this.send(r, msg);
   }
 
   // Sitúa la posición sobre el track de la carrera (si la sala se durmió, el track se recupera de lo guardado)
@@ -481,6 +586,7 @@ export class LiveLobby {
     if (this.online(id)) return;
     this.last.delete(id);
     this.rr.delete(id);
+    this.cheers.delete(id);
     await this.ctx.storage.delete('h:' + id);
     this.broadcast('w:' + id, { t: 'end', id });
     await this.pushList(true);
