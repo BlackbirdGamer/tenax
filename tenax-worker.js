@@ -17,10 +17,12 @@
 
 import { handleAccount, UserVault, PairRoom } from './cuentas.js';
 import { handleCatastro } from './catastro.js';
+import { OnlineHub } from './online.js';
 export { UserVault, PairRoom };
 
 const GARMIN = 'https://personal.connectapi.garmin.com';
 const STRAVA = 'https://www.strava.com';
+let roomsCache = null;  // { at, body } de /online/rooms
 let garminToken = null; // { token, exp } en memoria del Worker (dura 24 h)
 
 export default {
@@ -69,6 +71,24 @@ export default {
       if (!env.LIVE) return reply({ error: 'El directo no está activado en el puente' }, 501);
       if ((req.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') return reply({ error: 'Se espera WebSocket' }, 426);
       return env.LIVE.get(env.LIVE.idFromName('lobby')).fetch(req);
+    }
+
+    // ---------- Modo online por ruta (ver online.js): va en la misma sala que el directo ----------
+    if (path.startsWith('/online/')) {
+      if (!env.LIVE) return reply({ error: 'El online no está activado en el puente' }, 501);
+      const lobby = env.LIVE.get(env.LIVE.idFromName('lobby'));
+      if (path === '/online/ws') {
+        if ((req.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') return reply({ error: 'Se espera WebSocket' }, 426);
+        return lobby.fetch(req);
+      }
+      if (path === '/online/rooms') { // «N online» de cada ruta: lo piden todos al abrir las rutas, así que se guarda 8 s
+        const now = Date.now();
+        if (!roomsCache || now - roomsCache.at > 8000) { const r = await lobby.fetch(req); if (r.status !== 200) return reply(await r.text(), r.status); roomsCache = { at: now, body: await r.text() }; }
+        return reply(roomsCache.body);
+      }
+      const r = await lobby.fetch(req);
+      if (r.status === 200) roomsCache = null;
+      return reply(await r.text(), r.status);
     }
 
     try {
@@ -277,6 +297,7 @@ export class LiveLobby {
     this.devs = new Map();   // id -> salida activa enviada por un GPS o reloj (sin app abierta)
     this.rr = new Map();     // id -> track de la carrera { pts, idx, rd } para situar las posiciones
     this.cheers = new Map(); // id -> { n, nm } ánimos de los espectadores en esta salida
+    this.on = new OnlineHub(ctx); // modo online por ruta (online.js)
     ctx.blockConcurrencyWhile(async () => { // tras dormirse la sala, se recuperan las salidas de dispositivos
       for (const [k, v] of await ctx.storage.list({ prefix: 'ds:' })) this.devs.set(k.slice(3), v);
       for (const id of this.devs.keys()) { const tr = await ctx.storage.get('tr:' + id); if (tr) { tr.start = this.devs.get(id).start; this.trail.set(id, tr); } }
@@ -460,6 +481,7 @@ export class LiveLobby {
 
   async fetch(req) {
     const url = new URL(req.url);
+    if (url.pathname.startsWith('/online/')) return this.on.fetch(req, url);
     if (url.pathname.startsWith('/live/push/')) return this.devicePush(req, url);
     if (url.pathname.startsWith('/live/g/')) { // código corto del campo Garmin → su canal
       const code = (url.pathname.split('/')[3] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -541,6 +563,7 @@ export class LiveLobby {
 
   async webSocketMessage(ws, raw) {
     const a = ws.deserializeAttachment();
+    if (a?.role === 'on') return this.on.message(ws, a, raw);
     if (a?.role === 'viewer' && a.watch && typeof raw === 'string' && raw.length < 300) return this.onCheer(ws, a, raw);
     if (a?.role !== 'rider' || typeof raw !== 'string' || raw.length > MAX_HELLO) return;
     let m;
@@ -640,6 +663,7 @@ export class LiveLobby {
 
   async webSocketClose(ws) {
     const a = ws.deserializeAttachment();
+    if (a?.role === 'on') this.on.close(ws);
     try { ws.close(1000, 'Fin'); } catch { /* ya cerrado */ }
     if (a?.role === 'rider') await this.gone(a.id);
     else if (a?.watch) this.tellViewers(a.watch);

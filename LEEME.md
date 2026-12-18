@@ -57,6 +57,17 @@ Con la clave personal de Garmin puedes traer tus salidas, FC y VO2 máx a tu TEN
 - **GPS, relojes y apps de seguimiento** (desde v0.9.46): Configuración › Directos › *Crear mi enlace para GPS y relojes*. El enlace `/live/push/<canal>/<clave>` acepta posiciones de Traccar Client (JSON), OsmAnd y GPSLogger (parámetros `lat`, `lon`, `altitude`) y del campo de datos de Garmin (carpeta `garmin/tenax-live`). Sin posiciones 20 s = «en pausa»; 5 min = fin de la salida.
 - Relojes y Edge de Garmin: Garmin no da a otras apps el LiveTrack; por eso TENAX tiene su propio campo de datos Connect IQ (`garmin/tenax-live`, tiempo real con Connect IQ 5 o superior).
 
+## Modo online por ruta
+
+Quien activa «Rodar online» en la app y sale a una ruta ve a los que están pedaleando en ella en ese momento. No hay nada que montar: va en la misma sala que TENAX Live (`online.js`, dentro de `LiveLobby`), sin secretos ni almacenes nuevos.
+
+- `/online/ws`: cada ciclista manda cada 2 s por dónde va (metros de la ruta, velocidad, vatios, cadencia) y recibe a los de su ruta. Hasta 50 por grupo y 400 en total.
+- `/online/rooms`: cuánta gente hay en cada ruta y las salidas en grupo programadas (se responde de memoria durante 8 s).
+- `/online/meet`, `/online/meet/join`, `/online/meet/del`: salidas en grupo (quedar a una hora en una ruta).
+- No se guarda ninguna posición ni ningún trazado. En disco solo quedan las salidas en grupo, hasta 2 h después de su hora.
+- Trampas: quien salta por la ruta, da vatios por kilo que no da nadie (5 s, 1, 5 y 20 min) o pone un peso fuera de 40-150 kg sale «sin validar» (no se le expulsa).
+- Coste: cada dato que llega cuenta 1/20 de petición. Con el plan gratuito caben unas 1.100 horas de ciclista al día sumando a todos (compartidas con TENAX Live).
+
 ## Cuentas TENAX (datos en todos los aparatos)
 Desde v0.9.69 cada usuario puede crear una cuenta gratis para tener sus entrenos, rutas, datos personales, ajustes, tienda y logros en el PC, el iPad y el móvil.
 - Se entra **con Google** o con **usuario y contraseña** (sin correo; al crearla se da un código de recuperación). Otro aparato puede entrar con un **código de 8 letras** pedido desde uno con la sesión abierta.
