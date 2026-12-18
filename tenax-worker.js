@@ -391,7 +391,9 @@ export class LiveLobby {
     // Traccar borra la parte ?… de la dirección al leer el QR: el modo de ahorro va como tramo extra (/live/push/<id>/<clave>/e60)
     const seg = (url.pathname.split('/')[5] || '').match(/^e(\d{1,3})$/);
     const every = Math.max(1, Math.min(600, Math.round(+q.every || (seg ? +seg[1] : 0)))) || 0;
-    if (!s || now - s.seen > Math.max(10 * 60 * 1000, endAfter(s))) { // salida nueva (o vuelve tras mucho tiempo parado)
+    // Salida nueva: la primera posición, la vuelta tras mucho tiempo parado, o cuando entra en vigor una carrera guardada
+    // y el GPS llevaba horas mandando sin parar (si no, la carrera saldría como una salida normal con el tiempo de ayer).
+    if (!s || now - s.seen > Math.max(10 * 60 * 1000, endAfter(s)) || (!s.race && raceNow(prof.race, now))) {
       s = { start: now, seen: now, d: 0, home: [lat, lon], src, lat: null, lon: null, t: 0, v: 0, hdg: 0, saved: 0 };
       const race = raceNow(prof.race, now) ? prof.race : null;
       s.race = !!race; s.total = race ? +race.total || 0 : 0;
