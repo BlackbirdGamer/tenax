@@ -390,7 +390,7 @@ export class LiveLobby {
     if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(now + 30000);
     await this.pushList(false);
     // En carrera, el reloj enseña también los km que quedan
-    const out = { ok: true, viewers: this.ctx.getWebSockets('w:' + id).length, ...(s.race && st.rd != null ? { rem: Math.max(0, Math.round((s.total || 0) - st.rd)) } : {}) };
+    const out = { ok: true, viewers: this.ctx.getWebSockets('w:' + id).length, ...(s.race && st.rd != null ? { rem: Math.max(0, Math.round((s.total || 0) - st.rd)), tot: Math.round(s.total || 0) } : {}) };
     if (q.w === '1') { // campo de datos TENAX: subida que viene y perfil (del track de la carrera) y ánimos
       if (s.race && st.rd != null) {
         Object.assign(out, aheadInfo(this.rr.get(id)?.pts, st.rd));
