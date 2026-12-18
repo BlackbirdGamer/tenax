@@ -28,3 +28,8 @@ new_sqlite_classes = ["UserVault", "PairRoom"]
 [vars]
 # ID de cliente web de Google para «Entrar con Google» (no es secreto)
 GOOGLE_CLIENT_ID = "34541318498-ta9ct6u9r7ito9pkmau3k90kklvgvak0.apps.googleusercontent.com"
+
+# Edificios del Catastro compartidos entre todos (catastro.js): bucket privado de R2, tope 8 GB
+[[r2_buckets]]
+binding = "CATASTRO"
+bucket_name = "tenax-catastro"
