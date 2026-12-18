@@ -324,7 +324,7 @@ export class LiveLobby {
     if (!s || now - s.seen > Math.max(10 * 60 * 1000, endAfter(s))) { // salida nueva (o vuelve tras mucho tiempo parado)
       s = { start: now, seen: now, d: 0, home: [lat, lon], src, lat: null, lon: null, t: 0, v: 0, hdg: 0, saved: 0 };
       const race = raceNow(prof.race, now) ? prof.race : null;
-      s.race = !!race; s.total = race ? +race.total || 0 : 0; s.ev = race ? race.event || race.name || '' : '';
+      s.race = !!race; s.total = race ? +race.total || 0 : 0;
       this.cheers.delete(id);
       s.name = race?.name || prof.name;
       const info = { mode: 'out', src, name: (race?.name || prof.name), kit: prof.kit, start: now,
@@ -369,38 +369,14 @@ export class LiveLobby {
     await this.pushList(false);
     // En carrera, el reloj enseña también los km que quedan
     const out = { ok: true, viewers: this.ctx.getWebSockets('w:' + id).length, ...(s.race && st.rd != null ? { rem: Math.max(0, Math.round((s.total || 0) - st.rd)) } : {}) };
-    if (q.w === '1') { // campo de datos TENAX: puesto, rivales, subida que viene, perfil y ánimos
+    if (q.w === '1') { // campo de datos TENAX: subida que viene y perfil (del track de la carrera) y ánimos
       if (s.race && st.rd != null) {
-        Object.assign(out, this.raceStanding(id, s.ev, st.rd, st.v));
         Object.assign(out, aheadInfo(this.rr.get(id)?.pts, st.rd));
       }
       const ch = this.cheers.get(id) || s.ch;
       out.ch = { n: ch?.n || 0, nm: ch?.nm || '', k: ch?.k || 0, q: ch?.q || [] };
     }
     return ok(out);
-  }
-
-  // Puesto entre los que corren el mismo evento ahora (app y dispositivos), y quién va delante y detrás
-  raceStanding(id, ev, rd, v) {
-    const key = String(ev || '').trim().toLowerCase();
-    if (!key) return {};
-    const all = new Map();
-    for (const ws of this.ctx.getWebSockets('rider')) {
-      const a = ws.deserializeAttachment();
-      if (a?.hello && a.race && String(a.ev || '').trim().toLowerCase() === key) all.set(a.id, { name: a.name, rd: this.last.get(a.id)?.rd || 0, v: this.last.get(a.id)?.v || 0 });
-    }
-    for (const [did, ds] of this.devs) {
-      if (all.has(did) || !ds.race || String(ds.ev || '').trim().toLowerCase() !== key) continue;
-      all.set(did, { name: ds.name || '', rd: ds.rd || 0, v: this.last.get(did)?.v || 0 });
-    }
-    all.set(id, { ...(all.get(id) || {}), rd, v });
-    const list = [...all.entries()].sort((x, y) => y[1].rd - x[1].rd);
-    const p = list.findIndex(([k]) => k === id);
-    const pace = Math.max(3, v || 0); // m/s para pasar metros a segundos
-    const out = { rk: { p: p + 1, n: list.length } };
-    if (p > 0) { const r = list[p - 1][1]; out.ah = { n: String(r.name || '').split(' ')[0].slice(0, 12), s: Math.round((r.rd - rd) / pace) }; }
-    if (p < list.length - 1) { const r = list[p + 1][1]; out.bh = { n: String(r.name || '').split(' ')[0].slice(0, 12), s: Math.round((rd - r.rd) / pace) }; }
-    return out;
   }
 
   // Cada 30 s: un dispositivo que lleva 20 s callado sale «en pausa»; a los 5 min la salida termina.
