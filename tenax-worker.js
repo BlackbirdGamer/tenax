@@ -40,7 +40,7 @@ export default {
     const path = url.pathname.replace(/\/+$/, '');
     // GPS y relojes (Garmin, Traccar, OsmAnd, GPSLogger…) mandan su posición aquí. No son una web, así que no
     // traen Origin: se comprueba la clave del canal, que solo conoce su dueño (va dentro del enlace).
-    if (path.startsWith('/live/push/')) {
+    if (path.startsWith('/live/push/') || path.startsWith('/live/g/')) { // /live/g/<código>: el código corto del campo Garmin
       if (!env.LIVE) return reply({ error: 'El directo no está activado en el puente' }, 501);
       return env.LIVE.get(env.LIVE.idFromName('lobby')).fetch(req);
     }
@@ -290,8 +290,19 @@ export class LiveLobby {
     if (r && Array.isArray(r.pts) && r.pts.length > 1 && JSON.stringify(r.pts).length < 200000) {
       prof.race = { ...cleanRace(r), name: String(r.name || '').slice(0, 40), track: String(r.track || 'Recorrido').slice(0, 80), total: +r.total || 0, pts: cleanPts(r.pts) };
     }
+    // Código corto para el campo Garmin (se escribe una vez en Garmin Connect en vez del enlace largo). Se conserva
+    // mientras el canal sea el mismo. 8 letras/cifras sin las que se confunden (0/O, 1/I): 32^8 ≈ 10^12 combinaciones.
+    prof.gc = old?.gc;
+    if (!prof.gc) {
+      const AB = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      for (let i = 0; i < 5 && !prof.gc; i++) {
+        const b = crypto.getRandomValues(new Uint8Array(8)), c = Array.from(b, (x) => AB[x & 31]).join('');
+        if (!(await this.ctx.storage.get('gc:' + c))) prof.gc = c;
+      }
+      if (prof.gc) await this.ctx.storage.put('gc:' + prof.gc, id);
+    }
     await this.ctx.storage.put('p:' + id, prof);
-    return new Response('{"ok":true}', { status: 200 });
+    return new Response(JSON.stringify({ ok: true, code: prof.gc || null }), { status: 200 });
   }
 
   // Una posición de un dispositivo: /live/push/<id>/<clave>?lat=…&lon=… (o JSON de Traccar, o JSON propio del reloj)
@@ -326,10 +337,14 @@ export class LiveLobby {
     // Con varias fuentes en el mismo canal (Traccar + reloj), la posición la da UNA: la primera que llegó, mientras siga
     // mandando (si calla 60 s, la toma la otra). Las demás solo aportan datos (pulso, potencia, cadencia) y recogen mensajes.
     // Y nunca se usa una posición más vieja que la última: así el ciclista no salta atrás ni suma distancia de más.
+    // El GPS del campo Garmin cede SIEMPRE ante el móvil (Traccar…): en Edge 530 / Fenix 6 el campo solo puede mandar
+    // cada 5 min, así que mientras el móvil haya dado posición en los últimos 5 min, la del Garmin no se usa.
     let posOk = true;
     if (s && s.lat != null) {
       if (tsMs && tsMs < (s.posTs || 0) - 2000) posOk = false;
-      if (s.posSrc && src !== s.posSrc && now - (s.posAt || 0) < 60000) posOk = false;
+      if (src === 'garmin' && s.posSrc && s.posSrc !== 'garmin' && now - (s.posAt || 0) < 5 * 60 * 1000) posOk = false;
+      else if (src !== 'garmin' && s.posSrc === 'garmin') { /* el móvil toma la posición en cuanto llega */ }
+      else if (s.posSrc && src !== s.posSrc && now - (s.posAt || 0) < 60000) posOk = false;
       if (!posOk) { lat = s.lat; lon = s.lon; }
     }
     // Cada cuánto manda este dispositivo (el campo TENAX de los relojes antiguos solo puede cada 5 min)
@@ -357,7 +372,7 @@ export class LiveLobby {
         if (step >= 4) { s.d += step; s.hdg = bearingDeg(s.lat, s.lon, lat, lon); }
         const vNow = q.speed != null && url.searchParams.get('speedunit') === 'ms' ? +q.speed : step / dt;
         s.v = Number.isFinite(vNow) ? s.v * 0.4 + vNow * 0.6 : s.v;
-      } else if ((s.jumps = (s.jumps || 0) + 1) < 3) return ok({ ok: true, note: 'Salto de posición ignorado' });
+      } else if ((s.jumps = (s.jumps || 0) + 1) < 3) { posOk = false; lat = s.lat; lon = s.lon; } // salto ignorado, pero el reloj sigue recibiendo espectadores y mensajes
       // tras 3 saltos seguidos se da por buena la nueva posición (el GPS se había perdido), sin sumar distancia
     }
     if (Number.isFinite(+q.dist) && +q.dist > s.d) s.d = +q.dist; // el reloj sabe su distancia: manda la suya
@@ -438,6 +453,14 @@ export class LiveLobby {
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname.startsWith('/live/push/')) return this.devicePush(req, url);
+    if (url.pathname.startsWith('/live/g/')) { // código corto del campo Garmin → su canal
+      const code = (url.pathname.split('/')[3] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const id = /^[A-Z0-9]{8}$/.test(code) ? await this.ctx.storage.get('gc:' + code) : null;
+      const prof = id ? await this.ctx.storage.get('p:' + id) : null;
+      if (!prof || prof.gc !== code) return new Response(JSON.stringify({ error: 'Código no válido: cópialo de nuevo desde TENAX › Live' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      const u = new URL(url); u.pathname = `/live/push/${id}/${prof.key}`;
+      return this.devicePush(req, u);
+    }
     if (url.pathname.startsWith('/live/device')) return this.deviceRegister(req);
     const role = url.searchParams.get('role');
     const id = (url.searchParams.get('id') || '').slice(0, 40);
