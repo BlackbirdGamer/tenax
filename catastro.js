@@ -60,10 +60,14 @@ export async function handleCatastro(req, env, ctx, path, cors) {
     try {
       const so = await R2.get('_stats.json');
       const st = so ? await so.json() : { bytes: 0, n: 0 };
-      if (st.bytes + gz.byteLength > CAP) return; // lleno: solo se reenvía
+      if (st.bytes > CAP) return; // lleno: solo se reenvía
       await R2.put(key, gz, { httpMetadata: { contentType: 'application/xml', contentEncoding: 'gzip' } });
-      st.bytes += gz.byteLength; st.n++; st.t = Date.now();
-      await R2.put('_stats.json', JSON.stringify(st)); // aproximado si llegan dos a la vez: basta para el tope
+      // el recuento se apunta 1 de cada 16 veces (multiplicado por 16) para no gastar el doble de escrituras de R2:
+      // es aproximado, pero basta para el tope
+      if (Math.random() < 1 / 16) {
+        st.bytes += gz.byteLength * 16; st.n += 16; st.t = Date.now();
+        await R2.put('_stats.json', JSON.stringify(st));
+      }
     } catch (e) { /* si no se pudo guardar, la próxima vez se vuelve a pedir */ }
   })());
   return new Response(gz, { headers: { ...head, 'Content-Encoding': 'gzip', 'X-Tenax-Cache': 'catastro' }, encodeBody: 'manual' });
