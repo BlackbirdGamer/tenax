@@ -214,6 +214,10 @@ const MAX_RIDERS = 60, MAX_VIEWERS = 400, MAX_HELLO = 250000;
 const RACE_BEFORE = 12 * 3600e3, RACE_AFTER = 24 * 3600e3;
 const cleanPts = (a) => (Array.isArray(a) ? a.slice(0, 4000).map((q) => (Array.isArray(q) ? q.slice(0, 4).map((x) => (x == null ? null : Math.round(+x * 1e5) / 1e5)) : [0, 0, 0, 0])) : []);
 const cleanRace = (r) => ({ event: String(r?.event || '').slice(0, 60), bib: String(r?.bib || '').slice(0, 8), start: Math.max(0, +r?.start || 0) });
+// Puntos señalados del track (waypoints del GPX: avituallamientos, cimas…): nombre, posición, tipo y metro del recorrido.
+const cleanWpts = (a) => (Array.isArray(a) ? a.slice(0, 80).filter((w) => w && Number.isFinite(+w.lat) && Number.isFinite(+w.lon) && Math.abs(+w.lat) <= 90 && Math.abs(+w.lon) <= 180).map((w) => ({
+  name: String(w.name || '').slice(0, 60), lat: Math.round(+w.lat * 1e5) / 1e5, lon: Math.round(+w.lon * 1e5) / 1e5, type: String(w.type || '').slice(0, 30),
+  ...(Number.isFinite(+w.d) && w.d != null ? { d: Math.max(0, Math.round(+w.d)) } : {}) })) : []);
 const raceNow = (r, now = Date.now()) => !!r && (!r.start || (now > r.start - RACE_BEFORE && now < r.start + RACE_AFTER));
 // Punto del track más cercano a una posición, buscando primero cerca de donde iba (y hacia delante):
 // así en un recorrido de ida y vuelta o que se cruza consigo mismo no salta al otro lado.
@@ -319,7 +323,7 @@ export class LiveLobby {
     const prof = { key, name: String(m.name || 'Ciclista').slice(0, 40), kit: m.kit && JSON.stringify(m.kit).length < 3000 ? m.kit : null, priv: m.priv !== false };
     const r = m.race;
     if (r && Array.isArray(r.pts) && r.pts.length > 1 && JSON.stringify(r.pts).length < 200000) {
-      prof.race = { ...cleanRace(r), name: String(r.name || '').slice(0, 40), track: String(r.track || 'Recorrido').slice(0, 80), total: +r.total || 0, pts: cleanPts(r.pts) };
+      prof.race = { ...cleanRace(r), name: String(r.name || '').slice(0, 40), track: String(r.track || 'Recorrido').slice(0, 80), total: +r.total || 0, pts: cleanPts(r.pts), wpts: cleanWpts(r.wpts) };
     }
     // Código corto para el campo Garmin (se escribe una vez en Garmin Connect en vez del enlace largo). Se conserva
     // mientras el canal sea el mismo. 8 letras/cifras sin las que se confunden (0/O, 1/I): 32^8 ≈ 10^12 combinaciones.
@@ -340,7 +344,7 @@ export class LiveLobby {
     const id = url.pathname.split('/')[3] || '';
     const prof = /^[\w-]{8,40}$/.test(id) ? await this.ctx.storage.get('p:' + id) : null;
     const r = prof?.race;
-    return new Response(JSON.stringify({ ok: true, channel: !!prof, race: r ? { ...cleanRace(r), total: r.total, track: r.track, active: raceNow(r) } : null }),
+    return new Response(JSON.stringify({ ok: true, channel: !!prof, race: r ? { ...cleanRace(r), total: r.total, track: r.track, active: raceNow(r), wpts: r.wpts?.length || 0 } : null }),
       { status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' } });
   }
 
@@ -401,7 +405,7 @@ export class LiveLobby {
       s.name = race?.name || prof.name;
       const info = { mode: 'out', src, name: (race?.name || prof.name), kit: prof.kit, start: now,
         route: race ? { name: race.track, total: race.total, pts: race.pts } : { name: 'Salida en exterior', total: 0, pts: [] } };
-      if (race) { info.race = cleanRace(race); this.rr.set(id, { pts: race.pts, idx: null, rd: 0 }); } else this.rr.delete(id);
+      if (race) { info.race = { ...cleanRace(race), wpts: cleanWpts(race.wpts) }; this.rr.set(id, { pts: race.pts, idx: null, rd: 0 }); } else this.rr.delete(id);
       await this.ctx.storage.put('h:' + id, info);
       const tr = []; tr.start = now; this.trail.set(id, tr);
       this.devs.set(id, s);
@@ -569,7 +573,7 @@ export class LiveLobby {
       if (!info) continue;
       const l = this.last.get(id) || {};
       riders.push({ id, mode: 'out', src: s.src, name: info.name, route: info.route.name, total: info.race ? info.route.total : 0, color: String(info.kit?.m || '').slice(0, 9), start: s.start, d: l.d || 0, el: l.el || 0, p: l.p || 0, pause: !!l.pause, viewers: this.ctx.getWebSockets('w:' + id).length,
-        ...(info.race ? { race: info.race, rd: l.rd || 0 } : {}) });
+        ...(info.race ? { race: cleanRace(info.race), rd: l.rd || 0 } : {}) });
     }
     riders.sort((x, y) => x.start - y.start);
     return { t: 'list', riders };
@@ -617,7 +621,7 @@ export class LiveLobby {
         route: { name: String(r.name || 'Ruta').slice(0, 80), total: +r.total || 0, pts, hide: Array.isArray(r.hide) ? r.hide.slice(0, 2).map(Number) : null },
         start: +m.start || Date.now(),
       };
-      const race = info.mode === 'out' && m.race && pts.length > 1 ? cleanRace(m.race) : null;
+      const race = info.mode === 'out' && m.race && pts.length > 1 ? { ...cleanRace(m.race), wpts: cleanWpts(m.race.wpts) } : null;
       if (race) { info.race = race; this.rr.set(a.id, { pts, idx: null, rd: this.trail.get(a.id)?.start === info.start ? this.last.get(a.id)?.rd || 0 : 0 }); } else this.rr.delete(a.id);
       await this.ctx.storage.put('h:' + a.id, info);
       // Salida nueva: recorrido vacío. Si es la misma salida que vuelve tras un corte de cobertura, se conserva.
