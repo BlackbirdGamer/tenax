@@ -44,7 +44,7 @@ export default {
     const path = url.pathname.replace(/\/+$/, '');
     // GPS y relojes (Garmin, Traccar, OsmAnd, GPSLogger…) mandan su posición aquí. No son una web, así que no
     // traen Origin: se comprueba la clave del canal, que solo conoce su dueño (va dentro del enlace).
-    if (path.startsWith('/live/push/') || path.startsWith('/live/g/')) { // /live/g/<código>: el código corto del campo Garmin
+    if (path.startsWith('/live/push/') || path.startsWith('/live/g/') || (path.startsWith('/live/race/') && req.method === 'GET')) { // /live/g/<código>: el código corto del campo Garmin
       if (!env.LIVE) return reply({ error: 'El directo no está activado en el puente' }, 501);
       return env.LIVE.get(env.LIVE.idFromName('lobby')).fetch(req);
     }
@@ -329,7 +329,15 @@ export class LiveLobby {
       if (prof.gc) await this.ctx.storage.put('gc:' + prof.gc, id);
     }
     await this.ctx.storage.put('p:' + id, prof);
-    return new Response(JSON.stringify({ ok: true, code: prof.gc || null }), { status: 200 });
+    return new Response(JSON.stringify({ ok: true, code: prof.gc || null, race: prof.race ? { ...cleanRace(prof.race), total: prof.race.total, track: prof.race.track } : null }), { status: 200 });
+  }
+  // ¿Qué carrera hay guardada para este canal? (lo mismo que verá el espectador; sirve para confirmar al usuario que se guardó)
+  async raceInfo(url) {
+    const id = url.pathname.split('/')[3] || '';
+    const prof = /^[\w-]{8,40}$/.test(id) ? await this.ctx.storage.get('p:' + id) : null;
+    const r = prof?.race;
+    return new Response(JSON.stringify({ ok: true, channel: !!prof, race: r ? { ...cleanRace(r), total: r.total, track: r.track, active: raceNow(r) } : null }),
+      { status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' } });
   }
 
   // Una posición de un dispositivo: /live/push/<id>/<clave>?lat=…&lon=… (o JSON de Traccar, o JSON propio del reloj)
@@ -492,6 +500,7 @@ export class LiveLobby {
       return this.devicePush(req, u);
     }
     if (url.pathname.startsWith('/live/device')) return this.deviceRegister(req);
+    if (url.pathname.startsWith('/live/race/')) return this.raceInfo(url);
     const role = url.searchParams.get('role');
     const id = (url.searchParams.get('id') || '').slice(0, 40);
     const pair = new WebSocketPair();
