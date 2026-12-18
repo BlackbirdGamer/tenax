@@ -89,9 +89,10 @@ export class Avisos {
       try {
         const u = new URL(s.e);
         const r = await this.fetch(s.e, { method: 'POST', headers: { Authorization: await this.auth(u.origin), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '900', Urgency: 'high' }, body: await encrypt(s.p, s.a, payload) });
-        out.push({ host: u.hostname, status: r.status });
+        let why = ''; // si el servicio lo rechaza, su motivo (para poder diagnosticar)
+        try { if (r.status >= 300) why = (await r.text()).replace(/\s+/g, ' ').slice(0, 90); else await r.body?.cancel(); } catch { /* nada */ }
+        out.push({ host: u.hostname, status: r.status, ...(why ? { why } : {}) });
         if (r.status === 404 || r.status === 410) dead.push(s.e);
-        try { await r.body?.cancel(); } catch { /* nada */ }
       } catch (e) { out.push({ host: '?', status: 0, error: String(e.message || e).slice(0, 80) }); }
     }));
     if (dead.length) { const left = (await this.subs(ch)).filter((s) => !dead.includes(s.e)); if (left.length) await this.ctx.storage.put('ns:' + ch, left); else await this.ctx.storage.delete('ns:' + ch); }
