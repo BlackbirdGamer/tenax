@@ -7,10 +7,12 @@
 const MAX_TEXT = 140;          // letras por mensaje
 const GAP_MS = 3000;           // un mensaje cada 3 s por espectador
 const BURST = [8, 60000];      // y como mucho 8 por minuto
-const PER_SESSION = 500;       // mensajes guardados por salida
-const PER_CHANNEL = 3000;      // y por canal (se van los más antiguos)
-const KEEP_MS = 180 * 864e5;   // medio año
-const RECENT = 40;             // los que recibe quien entra al directo
+// Los mensajes NO caducan ni se reinician con cada salida: se quedan en el canal hasta que su dueño los limpia.
+// Único tope (para que nadie llene la base): por canal, 3000 del chat del ciclista y 2000 de la charla entre
+// espectadores; al pasarse se van los más antiguos de ESE chat (la charla nunca desplaza los mensajes del ciclista).
+const CAP = { r: 3000, v: 2000 };
+const KINDS = { r: "('m','s','c')", v: "('M','S')" };
+const RECENT = 60;             // de cada chat, los que recibe quien entra al directo
 const STICKER = /^[a-z0-9-]{1,24}$/;
 
 export const cleanName = (raw) => {
@@ -49,12 +51,9 @@ export class ChatBook {
   }
   // Guarda un mensaje de la salida «ss» (hora de inicio) del canal. kind: 'm' texto · 's' sticker · 'c' ánimo rápido
   add(ch, ss, name, kind, v, now = Date.now()) {
-    const n = this.sql.exec('SELECT COUNT(*) AS n FROM chat WHERE ch=? AND ss=?', ch, ss).one().n;
-    if (n >= PER_SESSION) return null;
     const r = this.sql.exec('INSERT INTO chat (ch, ss, ts, nm, kind, v) VALUES (?, ?, ?, ?, ?, ?) RETURNING i', ch, ss, now, name || 'Anónimo', kind, String(v)).one();
-    if (r.i % 50 === 0) { // limpieza de vez en cuando
-      this.sql.exec('DELETE FROM chat WHERE ts < ?', now - KEEP_MS);
-      this.sql.exec('DELETE FROM chat WHERE ch=? AND i <= (SELECT i FROM chat WHERE ch=? ORDER BY i DESC LIMIT 1 OFFSET ?)', ch, ch, PER_CHANNEL);
+    if (r.i % 50 === 0) { // tope por canal y chat, de vez en cuando
+      for (const g of ['r', 'v']) this.sql.exec(`DELETE FROM chat WHERE ch=? AND kind IN ${KINDS[g]} AND i <= (SELECT i FROM chat WHERE ch=? AND kind IN ${KINDS[g]} ORDER BY i DESC LIMIT 1 OFFSET ?)`, ch, ch, CAP[g]);
     }
     return this.row({ i: r.i, ts: now, nm: name || 'Anónimo', kind, v: String(v) });
   }
@@ -65,8 +64,10 @@ export class ChatBook {
     const text = cleanText(m.text);
     return text ? [g ? 'M' : 'm', text] : null;
   }
-  recent(ch, ss) {
-    return this.sql.exec('SELECT * FROM (SELECT i, ts, nm, kind, v FROM chat WHERE ch=? AND ss=? ORDER BY i DESC LIMIT ?) ORDER BY i', ch, ss, RECENT).toArray().map((r) => this.row(r));
+  // Lo último de cada chat del canal (también de salidas anteriores: se queda hasta que el dueño limpia)
+  recent(ch) {
+    const q = (g) => this.sql.exec(`SELECT i, ts, nm, kind, v FROM chat WHERE ch=? AND kind IN ${KINDS[g]} ORDER BY i DESC LIMIT ?`, ch, RECENT).toArray();
+    return [...q('r'), ...q('v')].sort((a, b) => a.i - b.i).map((r) => this.row(r));
   }
 
   // ---------- el dueño del canal: leer, borrar, apagar (/live/chat/<canal>/<clave>) ----------

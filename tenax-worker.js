@@ -541,7 +541,7 @@ export class LiveLobby {
           this.send(server, { t: 'hello', id: watch, ...info });
           if (this.last.has(watch)) this.send(server, { t: 's', id: watch, ...this.last.get(watch) });
           if (this.trail.get(watch)?.length) this.send(server, { t: 'trail', id: watch, pts: this.trail.get(watch) });
-          this.send(server, { t: 'chatlog', id: watch, off: await this.chat.isOff(watch), items: this.chat.recent(watch, this.chatSession(watch, info)) });
+          this.send(server, { t: 'chatlog', id: watch, off: await this.chat.isOff(watch), items: this.chat.recent(watch) });
         } else this.send(server, { t: 'off', id: watch });
         this.tellViewers(watch);
       } else this.send(server, await this.list());
