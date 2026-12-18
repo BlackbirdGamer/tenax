@@ -10,11 +10,13 @@
 //   GARMIN_API_KEY        opcional: tu clave personal de Garmin Connect (solo lee TU cuenta)
 //   APP_KEY               opcional: contraseña para usar las rutas de Garmin personal desde tu TENAX
 // Cuentas (cuentas.js): Durable Objects VAULT (UserVault) y PAIR (PairRoom); variable GOOGLE_CLIENT_ID (va en wrangler.toml, no es secreta).
+// Catastro (catastro.js): edificios compartidos, en R2 (vinculación CATASTRO, bucket tenax-catastro). Opcional.
 // TENAX Live (directos para espectadores): Durable Object LIVE (clase LiveLobby, ver wrangler.toml). No necesita secretos.
 //   Solo viajan datos ligeros (distancia, vatios, pulso, cadencia, velocidad y la ruta), nunca vídeo:
 //   la web «directo/» reconstruye la vista con ellos. Todo cabe en el plan gratuito de Cloudflare.
 
 import { handleAccount, UserVault, PairRoom } from './cuentas.js';
+import { handleCatastro } from './catastro.js';
 export { UserVault, PairRoom };
 
 const GARMIN = 'https://personal.connectapi.garmin.com';
@@ -22,7 +24,7 @@ const STRAVA = 'https://www.strava.com';
 let garminToken = null; // { token, exp } en memoria del Worker (dura 24 h)
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const origin = req.headers.get('Origin') || '';
     const allowed = [env.ALLOWED_ORIGIN || 'https://blackbirdgamer.github.io', 'http://127.0.0.1:8642', 'http://localhost:8642'];
     const cors = {
@@ -46,6 +48,10 @@ export default {
     }
     // Las rutas públicas (Strava) solo se atienden desde la propia app; las de Garmin personal, además, con APP_KEY
     if (!allowed.includes(origin)) return reply({ error: 'Origen no permitido' }, 403);
+    // Edificios del Catastro compartidos entre todos (caché en R2, ver catastro.js)
+    if (path.startsWith('/catastro/')) {
+      try { return await handleCatastro(req, env, ctx, path, cors); } catch (e) { return reply({ error: 'Fallo del puente: ' + e.message }, 500); }
+    }
     // Cuentas de usuario y datos sincronizados entre aparatos (ver cuentas.js)
     if (path.startsWith('/acct/')) {
       try { return await handleAccount(req, env, path, reply); } catch (e) { return reply({ error: 'Fallo del puente: ' + e.message }, 500); }
