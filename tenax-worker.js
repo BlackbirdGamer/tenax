@@ -356,7 +356,8 @@ export class LiveLobby {
         if (ct.includes('json')) {
           const j = await req.json(), loc = j.location || j, c = loc.coords || loc;
           Object.assign(q, { lat: c.latitude ?? c.lat, lon: c.longitude ?? c.lon, alt: c.altitude ?? c.alt, speed: c.speed, hdg: c.heading ?? c.bearing ?? c.hdg,
-            hr: j.hr ?? loc.hr, p: j.p ?? j.power, ts: j.t ?? loc.timestamp ?? j.timestamp, cad: j.cad ?? j.cadence, dist: j.dist ?? j.distance, el: j.el ?? j.elapsed, src: j.src ?? q.src, acc: c.accuracy });
+            hr: j.hr ?? loc.hr, p: j.p ?? j.power, ts: j.t ?? loc.timestamp ?? j.timestamp, cad: j.cad ?? j.cadence, dist: j.dist ?? j.distance, el: j.el ?? j.elapsed, src: j.src ?? q.src, acc: c.accuracy,
+            batt: loc.battery?.level ?? j.battery?.level ?? j.batt ?? q.batt });
         } else if (ct.includes('form')) Object.assign(q, Object.fromEntries(new URLSearchParams(await req.text())));
       } catch { /* se usa lo que haya en la dirección */ }
     }
@@ -430,6 +431,10 @@ export class LiveLobby {
     const altRaw = q.alt ?? q.altitude ?? q.ele, alt = altRaw == null || altRaw === '' || !Number.isFinite(+altRaw) ? null : Math.round(+altRaw);
     const st = { d: Math.round(s.d), p: Math.round(+q.p || 0), hr: Math.round(+q.hr || 0), cad: Math.round(+q.cad || 0), v: Math.round(s.v * 100) / 100, g: 0,
       el: Number.isFinite(+q.el) && +q.el > 0 ? Math.round(+q.el) : Math.round((now - s.start) / 1000), pause: false };
+    // Batería del móvil (Traccar la manda de 0 a 1; otras apps, en %): quien te sigue sabe si te vas a quedar sin ella
+    const bt = +q.batt;
+    if (q.batt != null && q.batt !== '' && Number.isFinite(bt) && bt >= 0) s.bat = Math.round(bt <= 1 ? bt * 100 : Math.min(100, bt));
+    if (s.bat != null) st.bat = s.bat;
     if (hid) st.hid = true;
     else {
       Object.assign(st, { lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6, alt, hdg: Math.round(s.hdg) });
