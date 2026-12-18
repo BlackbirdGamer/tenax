@@ -19,6 +19,7 @@ import { handleAccount, UserVault, PairRoom } from './cuentas.js';
 import { handleCatastro } from './catastro.js';
 import { OnlineHub } from './online.js';
 import { ChatBook, cleanName } from './chat.js';
+import { Avisos } from './avisos.js';
 export { UserVault, PairRoom };
 
 const GARMIN = 'https://personal.connectapi.garmin.com';
@@ -45,7 +46,7 @@ export default {
     const path = url.pathname.replace(/\/+$/, '');
     // GPS y relojes (Garmin, Traccar, OsmAnd, GPSLogger…) mandan su posición aquí. No son una web, así que no
     // traen Origin: se comprueba la clave del canal, que solo conoce su dueño (va dentro del enlace).
-    if (path.startsWith('/live/push/') || path.startsWith('/live/g/') || (path.startsWith('/live/race/') && req.method === 'GET') || path.startsWith('/live/chat/')) { // /live/g/<código>: el código corto del campo Garmin
+    if (path.startsWith('/live/push/') || path.startsWith('/live/g/') || (path.startsWith('/live/race/') && req.method === 'GET') || path.startsWith('/live/chat/') || path.startsWith('/live/notify/')) { // /live/g/<código>: el código corto del campo Garmin
       if (!env.LIVE) return reply({ error: 'El directo no está activado en el puente' }, 501);
       return env.LIVE.get(env.LIVE.idFromName('lobby')).fetch(req);
     }
@@ -300,6 +301,7 @@ export class LiveLobby {
     this.cheers = new Map(); // id -> { n, nm } ánimos de los espectadores en esta salida
     this.on = new OnlineHub(ctx); // modo online por ruta (online.js)
     this.chat = new ChatBook(ctx); // chat del directo con mensajes guardados (chat.js)
+    this.avisos = new Avisos(ctx);  // avisos en el móvil del ciclista (Web Push, avisos.js)
     ctx.blockConcurrencyWhile(async () => { // tras dormirse la sala, se recuperan las salidas de dispositivos
       for (const [k, v] of await ctx.storage.list({ prefix: 'ds:' })) this.devs.set(k.slice(3), v);
       for (const id of this.devs.keys()) { const tr = await ctx.storage.get('tr:' + id); if (tr) { tr.start = this.devs.get(id).start; this.trail.set(id, tr); } }
@@ -509,6 +511,7 @@ export class LiveLobby {
     if (url.pathname.startsWith('/live/device')) return this.deviceRegister(req);
     if (url.pathname.startsWith('/live/race/')) return this.raceInfo(url);
     if (url.pathname.startsWith('/live/chat/')) return this.chatOwner(req, url);
+    if (url.pathname.startsWith('/live/notify/')) return this.notifyOwner(req, url);
     const role = url.searchParams.get('role');
     const id = (url.searchParams.get('id') || '').slice(0, 40);
     const pair = new WebSocketPair();
@@ -653,7 +656,7 @@ export class LiveLobby {
     const msg = { t: 'cheer', id: a.watch, n: c.n, name: nm, k };
     if (!(await this.chat.isOff(a.watch))) { // los ánimos rápidos también quedan guardados en el chat
       const row = this.chat.add(a.watch, this.chatSession(a.watch, await this.ctx.storage.get('h:' + a.watch)), nm, 'c', k, now);
-      if (row) { msg.i = row.i; msg.ts = row.ts; }
+      if (row) { msg.i = row.i; msg.ts = row.ts; this.tell(a.watch, nm, 'c', k); }
     }
     this.broadcast('w:' + a.watch, msg);
     for (const r of this.ctx.getWebSockets('r:' + a.watch)) this.send(r, msg);
@@ -674,8 +677,21 @@ export class LiveLobby {
     const row = this.chat.add(a.watch, this.chatSession(a.watch, await this.ctx.storage.get('h:' + a.watch)), cleanName(m.name), what[0], what[1], now);
     if (!row) return this.send(ws, { t: 'chatno', why: 'full' });
     const msg = { t: 'chat', id: a.watch, ...row };
+    this.tell(a.watch, row.name, what[0], what[1]);
     this.broadcast('w:' + a.watch, msg);
     for (const r of this.ctx.getWebSockets('r:' + a.watch)) this.send(r, msg);
+  }
+  // Aviso al móvil del ciclista (y de ahí a su reloj). Nunca frena ni rompe el chat.
+  tell(ch, name, kind, v) { try { this.ctx.waitUntil(this.avisos.notify(ch, name, kind, v).catch(() => {})); } catch { /* sin avisos */ } }
+  // El dueño activa, prueba o quita los avisos de su canal. Un canal que aún no ha emitido queda ligado a la primera clave que llega.
+  async notifyOwner(req, url) {
+    const keyOk = async (ch, key) => {
+      if (key.length < 16 || key.length > 64) return false;
+      const prof = await this.ctx.storage.get('p:' + ch), ck = await this.ctx.storage.get('ck:' + ch);
+      if (!prof && !ck) { await this.ctx.storage.put('ck:' + ch, key); return true; }
+      return prof?.key === key || ck === key;
+    };
+    try { return await this.avisos.handle(req, url, keyOk); } catch (e) { return new Response(JSON.stringify({ error: 'Fallo de los avisos: ' + e.message }), { status: 500, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }); }
   }
   // El dueño del canal (con su clave) lee, borra o apaga el chat; los cambios se avisan a quien esté mirando
   async chatOwner(req, url) {
