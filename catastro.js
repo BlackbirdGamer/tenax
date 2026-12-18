@@ -34,7 +34,7 @@ export async function handleCatastro(req, env, ctx, path, cors) {
   if (!inES(la0, lo0, la1, lo1)) return err('Fuera de España', 404);
 
   const key = `v1/${kind}/${tx}/${ty}/${c}${q == null ? '' : '/' + q}.xml.gz`;
-  const head = { ...cors, 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=2592000' };
+  const head = { ...cors, 'Content-Type': 'application/xml; charset=ISO-8859-1', 'Cache-Control': 'public, max-age=2592000' };
   const R2 = env.CATASTRO;
   if (R2) {
     const o = await R2.get(key);
@@ -50,11 +50,12 @@ export async function handleCatastro(req, env, ctx, path, cors) {
   // si el Catastro nos frena, la app espera (mismo código que le daría el Catastro a ella)
   if (res.status === 403 || res.status === 429 || res.status === 503) return err('El Catastro pide esperar', 429);
   if (!res.ok) return err('Catastro: HTTP ' + res.status, 502);
-  const txt = await res.text();
-  if (txt.indexOf('FeatureCollection') < 0) return err('Respuesta del Catastro sin edificios', 502);
-  if (!R2) return new Response(txt, { headers: { ...head, 'X-Tenax-Cache': 'catastro' } });
+  // bytes tal cual: el Catastro responde en ISO-8859-1 y así la cabecera <?xml encoding?> sigue siendo verdad
+  const buf = await res.arrayBuffer();
+  if (new TextDecoder('latin1').decode(buf.slice(0, 2048)).indexOf('FeatureCollection') < 0) return err('Respuesta del Catastro sin edificios', 502);
+  if (!R2) return new Response(buf, { headers: { ...head, 'X-Tenax-Cache': 'catastro' } });
 
-  const gz = await new Response(new Blob([txt]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+  const gz = await new Response(new Blob([buf]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
   ctx.waitUntil((async () => {
     try {
       const so = await R2.get('_stats.json');
