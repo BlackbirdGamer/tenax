@@ -679,8 +679,9 @@ export class LiveLobby {
     const row = this.chat.add(a.watch, this.chatSession(a.watch, await this.ctx.storage.get('h:' + a.watch)), cleanName(m.name), what[0], what[1], now);
     if (!row) return this.send(ws, { t: 'chatno', why: 'full' });
     const msg = { t: 'chat', id: a.watch, ...row };
-    this.tell(a.watch, row.name, what[0], what[1]);
     this.broadcast('w:' + a.watch, msg);
+    if (row.g) return; // charla entre espectadores: ni aviso al reloj ni cartel en la app del ciclista
+    this.tell(a.watch, row.name, what[0], what[1]);
     for (const r of this.ctx.getWebSockets('r:' + a.watch)) this.send(r, msg);
   }
   // Aviso al móvil del ciclista (y de ahí a su reloj). Nunca frena ni rompe el chat.

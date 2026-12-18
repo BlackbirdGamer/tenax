@@ -32,7 +32,9 @@ export class ChatBook {
     this.sql.exec('CREATE INDEX IF NOT EXISTS chat_ch ON chat (ch, ss, i)');
     this.offCache = new Map(); // canal -> chat apagado
   }
-  row(r) { return { i: r.i, ts: r.ts, name: r.nm, ...(r.kind === 'm' ? { text: r.v } : r.kind === 's' ? { st: r.v } : { k: +r.v || 0 }) }; }
+  // Dos salas por directo: la del ciclista (kind en minúscula: le llega al móvil y al reloj) y la charla entre
+  // espectadores (kind en MAYÚSCULA, sale con g:1: no le avisa). Las dos se guardan.
+  row(r) { const k = r.kind.toLowerCase(); return { i: r.i, ts: r.ts, name: r.nm, ...(k === 'm' ? { text: r.v } : k === 's' ? { st: r.v } : { k: +r.v || 0 }), ...(r.kind !== k ? { g: 1 } : {}) }; }
 
   async isOff(ch) {
     if (!this.offCache.has(ch)) this.offCache.set(ch, !!(await this.ctx.storage.get('co:' + ch)));
@@ -58,9 +60,10 @@ export class ChatBook {
   }
   // Lo que manda un espectador: {t:'chat', name, text} o {t:'chat', name, st}. Devuelve el mensaje listo para repartir.
   parse(m) {
-    if (typeof m.st === 'string' && STICKER.test(m.st)) return ['s', m.st];
+    const g = m.to === 'v'; // 'v' = charla entre espectadores; si no, es para el ciclista
+    if (typeof m.st === 'string' && STICKER.test(m.st)) return [g ? 'S' : 's', m.st];
     const text = cleanText(m.text);
-    return text ? ['m', text] : null;
+    return text ? [g ? 'M' : 'm', text] : null;
   }
   recent(ch, ss) {
     return this.sql.exec('SELECT * FROM (SELECT i, ts, nm, kind, v FROM chat WHERE ch=? AND ss=? ORDER BY i DESC LIMIT ?) ORDER BY i', ch, ss, RECENT).toArray().map((r) => this.row(r));
