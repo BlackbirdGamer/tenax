@@ -395,6 +395,14 @@ export class LiveLobby {
       if (s.race && st.rd != null) {
         Object.assign(out, aheadInfo(this.rr.get(id)?.pts, st.rd));
       }
+      // Perfil COMPLETO de la ruta, una sola vez (pa=1): el campo lo guarda y se sitúa con la distancia que le falta según
+      // el propio Edge (ruta cargada en el aparato), sin depender de la cobertura. Máx. 600 puntos (≈3 KB).
+      const RP = this.rr.get(id)?.pts;
+      if (q.pa === '1' && s.race && RP?.length > 1 && !RP.every((p) => p[2] == null)) {
+        const tot = RP[RP.length - 1][3], ps = Math.max(250, Math.ceil(tot / 599 / 50) * 50), pa = [];
+        for (let d = 0; d <= tot && pa.length < 600; d += ps) pa.push(Math.round(eleAt(RP, d) ?? 0));
+        Object.assign(out, { pa, ps, pt: Math.round(tot) });
+      }
       const ch = this.cheers.get(id) || s.ch;
       out.ch = { n: ch?.n || 0, nm: ch?.nm || '', k: ch?.k || 0, q: ch?.q || [] };
     }
