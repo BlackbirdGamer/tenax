@@ -349,7 +349,15 @@ export class LiveLobby {
     }
     if (Number.isFinite(+q.dist) && +q.dist > s.d) s.d = +q.dist; // el reloj sabe su distancia: manda la suya
     Object.assign(s, { lat, lon, t: now, seen: now, src });
-    if (every) s.every = every;
+    // Varias fuentes en el mismo canal (p. ej. Traccar en el móvil para la posición + campo TENAX del reloj para
+    // datos y mensajes): se recuerda cada cuánto manda cada una y vale la más lenta que siga activa (15 min)
+    s.evs = { ...(s.evs || {}), [src]: [every, now] };
+    s.every = Math.max(0, ...Object.values(s.evs).filter(([, t]) => now - t < 15 * 60 * 1000).map(([e]) => e || 0));
+    // Pulso, potencia y cadencia: si esta fuente no los trae (Traccar), se mantienen los últimos del reloj (6 min)
+    for (const k of ['hr', 'p', 'cad']) {
+      if (q[k] != null && q[k] !== '' && Number.isFinite(+q[k])) s['k' + k] = [+q[k], now];
+      else if (s['k' + k] && now - s['k' + k][1] < 6 * 60 * 1000) q[k] = s['k' + k][0];
+    }
     const hid = prof.priv && !s.race && haversine(s.home[0], s.home[1], lat, lon) < 400;
     const altRaw = q.alt ?? q.altitude ?? q.ele, alt = altRaw == null || altRaw === '' || !Number.isFinite(+altRaw) ? null : Math.round(+altRaw);
     const st = { d: Math.round(s.d), p: Math.round(+q.p || 0), hr: Math.round(+q.hr || 0), cad: Math.round(+q.cad || 0), v: Math.round(s.v * 100) / 100, g: 0,
