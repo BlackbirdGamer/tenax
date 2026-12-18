@@ -81,9 +81,9 @@ export default {
         if ((req.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') return reply({ error: 'Se espera WebSocket' }, 426);
         return lobby.fetch(req);
       }
-      if (path === '/online/rooms') { // «N online» de cada ruta: lo piden todos al abrir las rutas, así que se guarda 8 s
+      if (path === '/online/rooms') { // «N online» de cada ruta: lo piden todos al abrir las rutas (y cada 30 s), así que se guarda 15 s
         const now = Date.now();
-        if (!roomsCache || now - roomsCache.at > 8000) { const r = await lobby.fetch(req); if (r.status !== 200) return reply(await r.text(), r.status); roomsCache = { at: now, body: await r.text() }; }
+        if (!roomsCache || now - roomsCache.at > 15000) { const r = await lobby.fetch(req); if (r.status !== 200) return reply(await r.text(), r.status); roomsCache = { at: now, body: await r.text() }; }
         return reply(roomsCache.body);
       }
       const r = await lobby.fetch(req);

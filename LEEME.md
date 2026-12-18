@@ -62,7 +62,7 @@ Con la clave personal de Garmin puedes traer tus salidas, FC y VO2 máx a tu TEN
 Quien activa «Rodar online» en la app y sale a una ruta ve a los que están pedaleando en ella en ese momento. No hay nada que montar: va en la misma sala que TENAX Live (`online.js`, dentro de `LiveLobby`), sin secretos ni almacenes nuevos.
 
 - `/online/ws`: cada ciclista manda cada 2 s por dónde va (metros de la ruta, velocidad, vatios, cadencia) y recibe a los de su ruta. Hasta 50 por grupo y 400 en total.
-- `/online/rooms`: cuánta gente hay en cada ruta y las salidas en grupo programadas (se responde de memoria durante 8 s).
+- `/online/rooms`: cuánta gente hay en cada ruta y las salidas en grupo programadas (se responde de memoria durante 15 s).
 - `/online/meet`, `/online/meet/join`, `/online/meet/del`: salidas en grupo (quedar a una hora en una ruta).
 - No se guarda ninguna posición ni ningún trazado. En disco solo quedan las salidas en grupo, hasta 2 h después de su hora.
 - Trampas: quien salta por la ruta, da vatios por kilo que no da nadie (5 s, 1, 5 y 20 min) o pone un peso fuera de 40-150 kg sale «sin validar» (no se le expulsa).
