@@ -394,6 +394,13 @@ export class LiveLobby {
     if (q.w === '1') { // campo de datos TENAX: subida que viene y perfil (del track de la carrera) y ánimos
       if (s.race && st.rd != null) {
         Object.assign(out, aheadInfo(this.rr.get(id)?.pts, st.rd));
+        // Detalle fino de lo que viene: próximos 6 km cada 100 m (las rampas cortas no se pierden)
+        const FP = this.rr.get(id)?.pts;
+        if (FP?.length > 1 && !FP.every((p) => p[2] == null)) {
+          const tot = FP[FP.length - 1][3], pn = [];
+          for (let d = st.rd; d <= Math.min(tot, st.rd + 6000); d += 100) pn.push(Math.round(eleAt(FP, d) ?? 0));
+          if (pn.length > 2) out.pn = pn;
+        }
       }
       // Perfil COMPLETO de la ruta, una sola vez (pa=1): el campo lo guarda y se sitúa con la distancia que le falta según
       // el propio Edge (ruta cargada en el aparato), sin depender de la cobertura. Máx. 600 puntos (≈3 KB).
