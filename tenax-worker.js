@@ -308,7 +308,7 @@ export class LiveLobby {
         if (ct.includes('json')) {
           const j = await req.json(), loc = j.location || j, c = loc.coords || loc;
           Object.assign(q, { lat: c.latitude ?? c.lat, lon: c.longitude ?? c.lon, alt: c.altitude ?? c.alt, speed: c.speed, hdg: c.heading ?? c.bearing ?? c.hdg,
-            hr: j.hr ?? loc.hr, p: j.p ?? j.power, ts: j.t, cad: j.cad ?? j.cadence, dist: j.dist ?? j.distance, el: j.el ?? j.elapsed, src: j.src ?? q.src, acc: c.accuracy });
+            hr: j.hr ?? loc.hr, p: j.p ?? j.power, ts: j.t ?? loc.timestamp ?? j.timestamp, cad: j.cad ?? j.cadence, dist: j.dist ?? j.distance, el: j.el ?? j.elapsed, src: j.src ?? q.src, acc: c.accuracy });
         } else if (ct.includes('form')) Object.assign(q, Object.fromEntries(new URLSearchParams(await req.text())));
       } catch { /* se usa lo que haya en la dirección */ }
     }
@@ -318,10 +318,20 @@ export class LiveLobby {
     if (+q.acc > 80) return ok({ ok: true, note: 'Posición poco precisa, ignorada' });
     const now = Date.now();
     let s = this.devs.get(id);
-    // Posición más vieja que la última recibida (el reloj antiguo manda cada 5 min una posición de hace unos segundos
-    // mientras Traccar manda la actual): no se usa, para que el ciclista no salte atrás ni sume distancia de más
-    if (s && s.lat != null && Number.isFinite(+q.ts) && +q.ts * 1000 < s.t - 2000) { lat = s.lat; lon = s.lon; }
     const src = String(q.src || (req.headers.get('User-Agent') || '').match(/traccar|osmand|gpslogger|garmin|locus/i)?.[0] || 'gps').toLowerCase().slice(0, 20);
+    // Hora de la posición (si la trae): segundos, milisegundos o fecha ISO (Traccar manda con retraso lo que guardó sin cobertura)
+    const tsRaw = q.ts ?? q.timestamp;
+    let tsMs = Number.isFinite(+tsRaw) && +tsRaw > 0 ? (+tsRaw > 1e12 ? +tsRaw : +tsRaw * 1000) : Date.parse(tsRaw || '');
+    if (!Number.isFinite(tsMs) || tsMs > now + 60000) tsMs = 0;
+    // Con varias fuentes en el mismo canal (Traccar + reloj), la posición la da UNA: la primera que llegó, mientras siga
+    // mandando (si calla 60 s, la toma la otra). Las demás solo aportan datos (pulso, potencia, cadencia) y recogen mensajes.
+    // Y nunca se usa una posición más vieja que la última: así el ciclista no salta atrás ni suma distancia de más.
+    let posOk = true;
+    if (s && s.lat != null) {
+      if (tsMs && tsMs < (s.posTs || 0) - 2000) posOk = false;
+      if (s.posSrc && src !== s.posSrc && now - (s.posAt || 0) < 60000) posOk = false;
+      if (!posOk) { lat = s.lat; lon = s.lon; }
+    }
     // Cada cuánto manda este dispositivo (el campo TENAX de los relojes antiguos solo puede cada 5 min)
     const every = Math.max(1, Math.min(600, Math.round(+q.every || 0))) || 0;
     if (!s || now - s.seen > Math.max(10 * 60 * 1000, endAfter(s))) { // salida nueva (o vuelve tras mucho tiempo parado)
@@ -340,7 +350,7 @@ export class LiveLobby {
       await this.pushList(true);
     }
     // Distancia y velocidad a partir de las posiciones (cada app manda la velocidad en unidades distintas)
-    if (s.lat != null) {
+    if (s.lat != null && posOk) {
       const step = haversine(s.lat, s.lon, lat, lon), dt = Math.max(1, (now - s.t) / 1000);
       if (step / dt < 35) {
         s.jumps = 0;
@@ -351,15 +361,16 @@ export class LiveLobby {
       // tras 3 saltos seguidos se da por buena la nueva posición (el GPS se había perdido), sin sumar distancia
     }
     if (Number.isFinite(+q.dist) && +q.dist > s.d) s.d = +q.dist; // el reloj sabe su distancia: manda la suya
-    Object.assign(s, { lat, lon, t: now, seen: now, src });
+    if (posOk) { Object.assign(s, { lat, lon, t: now, src }); s.posSrc = src; s.posAt = now; s.posTs = tsMs || now; }
+    s.seen = now;
     // Varias fuentes en el mismo canal (p. ej. Traccar en el móvil para la posición + campo TENAX del reloj para
     // datos y mensajes): se recuerda cada cuánto manda cada una y vale la más lenta que siga activa (15 min)
     s.evs = { ...(s.evs || {}), [src]: [every, now] };
     s.every = Math.max(0, ...Object.values(s.evs).filter(([, t]) => now - t < 15 * 60 * 1000).map(([e]) => e || 0));
     // Pulso, potencia y cadencia: si esta fuente no los trae (Traccar), se mantienen los últimos del reloj (6 min)
-    for (const k of ['hr', 'p', 'cad']) {
-      if (q[k] != null && q[k] !== '' && Number.isFinite(+q[k])) s['k' + k] = [+q[k], now];
-      else if (s['k' + k] && now - s['k' + k][1] < 6 * 60 * 1000) q[k] = s['k' + k][0];
+    for (const k of ['hr', 'p', 'cad', 'el']) {
+      if (q[k] != null && q[k] !== '' && Number.isFinite(+q[k]) && (k !== 'el' || +q[k] > 0)) s['k' + k] = [+q[k], now];
+      else if (s['k' + k] && now - s['k' + k][1] < 6 * 60 * 1000) q[k] = s['k' + k][0] + (k === 'el' ? (now - s['k' + k][1]) / 1000 : 0);
     }
     const hid = prof.priv && !s.race && haversine(s.home[0], s.home[1], lat, lon) < 400;
     const altRaw = q.alt ?? q.altitude ?? q.ele, alt = altRaw == null || altRaw === '' || !Number.isFinite(+altRaw) ? null : Math.round(+altRaw);
@@ -544,7 +555,8 @@ export class LiveLobby {
     // Mensaje corto de una lista cerrada (0 ¡Ánimo! · 1 Suerte · 2 Ya lo tienes · 3 Qué animal · 4 Increíble ·
     // 5 Tiempazo · 6 Vas bien · 7 Vamos · 8 A tope · 9 Disfruta): solo viaja el número, sin texto libre
     const k = Math.max(0, Math.min(CHEER_MAX, Math.round(+m.k || 0)));
-    const c = this.cheers.get(a.watch) || { n: 0, nm: '', k: 0 };
+    // Si la sala se durmió, el contador sigue desde lo guardado con la salida (si no, el reloj creería que ya los vio)
+    const c = this.cheers.get(a.watch) || (this.devs.get(a.watch)?.ch ? { ...this.devs.get(a.watch).ch } : { n: 0, nm: '', k: 0 });
     c.n++; c.nm = nm; c.k = k;
     c.q = [...(c.q || []), [c.n, k, nm]].slice(-8); // los últimos 8: el reloj los agrupa y enseña de uno en uno
     this.cheers.set(a.watch, c);
