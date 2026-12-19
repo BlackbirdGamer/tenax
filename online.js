@@ -11,7 +11,8 @@ const MAX_ALL = 400;        // conectados a la vez en todo el online
 const SHARD = 50;           // ciclistas por grupo dentro de una ruta (si se llena, se abre otro grupo solo)
 const MAX_MEETS = 300, MEETS_PER_USER = 3, MEET_MAX_AHEAD = 14 * 86400e3, MEET_KEEP = 2 * 3600e3;
 const SNAP_MS = 1500, STALE_MS = 30000;
-const FL_PAUSE = 1, FL_UNVER = 2, FL_FIN = 4, FL_SIM = 8; // en pausa · sin validar · en meta · sin rodillo (potencia simulada)
+const FL_PAUSE = 1, FL_UNVER = 2, FL_FIN = 4, FL_SIM = 8, FL_MECH = 16; // en pausa · sin validar · en meta · sin rodillo (potencia simulada) · rodillo mecánico con sensor de velocidad
+// FL_MECH va SIEMPRE junto a FL_SIM: una app que no conozca el bit 16 ve a ese ciclista como «sin rodillo», que es lo que era hasta ahora.
 const KEY_RE = /^[a-z0-9]{8,16}$/, ID_RE = /^[\w-]{8,40}$/;
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -172,7 +173,7 @@ export class OnlineHub {
     // c: la hora (del puente) a la que el aparato tomó el dato. Con mala cobertura llega tarde: ese retraso (hasta 3 s)
     // se suma a la antigüedad para que los demás lo coloquen donde irá ya, no donde estaba.
     const lag = Number.isFinite(+m.c) ? clamp(now - +m.c, 0, 3000) : 0;
-    Object.assign(s, { d, v: pause ? 0 : v, p, cad, at: now, lag, fl: (pause ? FL_PAUSE : 0) | (unver ? FL_UNVER : 0) | (fin ? FL_FIN : 0) | (m.sim ? FL_SIM : 0) });
+    Object.assign(s, { d, v: pause ? 0 : v, p, cad, at: now, lag, fl: (pause ? FL_PAUSE : 0) | (unver ? FL_UNVER : 0) | (fin ? FL_FIN : 0) | (m.sim || m.mech ? FL_SIM : 0) | (m.mech ? FL_MECH : 0) });
     if (now - (s.snapAt || 0) >= SNAP_MS) {
       s.snapAt = now;
       const list = [];
