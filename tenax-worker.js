@@ -214,6 +214,14 @@ const MAX_RIDERS = 60, MAX_VIEWERS = 400, MAX_HELLO = 250000;
 const RACE_BEFORE = 12 * 3600e3, RACE_AFTER = 24 * 3600e3;
 const cleanPts = (a) => (Array.isArray(a) ? a.slice(0, 4000).map((q) => (Array.isArray(q) ? q.slice(0, 4).map((x) => (x == null ? null : Math.round(+x * 1e5) / 1e5)) : [0, 0, 0, 0])) : []);
 const cleanRace = (r) => ({ event: String(r?.event || '').slice(0, 60), bib: String(r?.bib || '').slice(0, 8), start: Math.max(0, +r?.start || 0) });
+// Clasificación de una carrera en el rodillo (la manda la app cada pocos segundos): { p: puesto, n: participantes,
+// rows: [[puesto (0 = sin puesto), nombre, país, segundos de diferencia (+ va por delante de él), es él (0/1)]] } (máx. 8 filas)
+const cleanRk = (k) => {
+  if (!k || typeof k !== 'object' || !Array.isArray(k.rows)) return undefined;
+  const int = (x, lo, hi) => Math.max(lo, Math.min(hi, Math.round(+x) || 0));
+  const rows = k.rows.slice(0, 8).filter(Array.isArray).map((r) => [int(r[0], 0, 99999), String(r[1] ?? '').slice(0, 20), /^[A-Za-z]{2}$/.test(r[2]) ? String(r[2]).toUpperCase() : '', int(r[3], -86400, 86400), r[4] ? 1 : 0]);
+  return rows.length ? { p: int(k.p, 0, 99999), n: int(k.n, 0, 99999), rows } : undefined;
+};
 const raceNow = (r, now = Date.now()) => !!r && (!r.start || (now > r.start - RACE_BEFORE && now < r.start + RACE_AFTER));
 // Punto del track más cercano a una posición, buscando primero cerca de donde iba (y hacia delante):
 // así en un recorrido de ida y vuelta o que se cruza consigo mismo no salta al otro lado.
@@ -604,7 +612,10 @@ export class LiveLobby {
           if (a.race) await this.onRace(a.id, st, lat, lon);
         } else { st.hid = true; if (a.race) st.rd = this.last.get(a.id)?.rd || 0; } // zona privada: sin posición
       }
-      this.last.set(a.id, st);
+      // clasificación (solo rodillo): va al espectador solo cuando llega; la última se guarda para quien entre después
+      const rk = a.mode === 'out' ? undefined : cleanRk(m.rk);
+      if (rk) st.rk = rk;
+      this.last.set(a.id, rk ? st : this.last.get(a.id)?.rk ? { ...st, rk: this.last.get(a.id).rk } : st);
       this.broadcast('w:' + a.id, { t: 's', id: a.id, ...st });
       await this.pushList(false);
     } else if (m.t === 'hello') {
