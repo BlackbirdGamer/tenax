@@ -226,7 +226,8 @@ const cleanRk = (k) => {
 const cleanWk = (w) => {
   if (!w || typeof w !== 'object') return undefined;
   const int = (x, lo, hi) => Math.max(lo, Math.min(hi, Math.round(+x) || 0));
-  return { n: String(w.n ?? '').slice(0, 40), i: int(w.i, 0, 999), c: int(w.c, 0, 999), l: String(w.l ?? '').slice(0, 28), w: int(w.w, 0, 3000), left: int(w.left, 0, 86400), free: w.free ? 1 : 0, k: Math.round(Math.max(0, Math.min(99, +w.k || 0)) * 10) / 10, cad: int(w.cad, 0, 250), ok: w.ok ? 1 : 0 };
+  const wp = Array.isArray(w.wp) ? w.wp.slice(0, 200).filter(Array.isArray).map((b) => [int(b[0], 0, 86400), int(b[1], 0, 400), int(b[2], 0, 400), b[3] ? 1 : 0]) : undefined;
+  return { ...(wp && wp.length ? { wp } : {}), n: String(w.n ?? '').slice(0, 40), i: int(w.i, 0, 999), c: int(w.c, 0, 999), l: String(w.l ?? '').slice(0, 28), w: int(w.w, 0, 3000), left: int(w.left, 0, 86400), free: w.free ? 1 : 0, k: Math.round(Math.max(0, Math.min(99, +w.k || 0)) * 10) / 10, cad: int(w.cad, 0, 250), ok: w.ok ? 1 : 0, ...(w.nx && typeof w.nx === 'object' ? { nx: { l: String(w.nx.l ?? '').slice(0, 28), w: int(w.nx.w, 0, 3000), dur: int(w.nx.dur, 0, 86400), free: w.nx.free ? 1 : 0 } } : {}) };
 };
 const raceNow = (r, now = Date.now()) => !!r && (!r.start || (now > r.start - RACE_BEFORE && now < r.start + RACE_AFTER));
 // Punto del track más cercano a una posición, buscando primero cerca de donde iba (y hacia delante):
@@ -623,7 +624,11 @@ export class LiveLobby {
       if (rk) st.rk = rk;
       const wk = a.mode === 'out' ? undefined : cleanWk(m.wk);
       if (wk) st.wk = wk;
-      this.last.set(a.id, rk || !this.last.get(a.id)?.rk ? st : { ...st, rk: this.last.get(a.id).rk });
+      // lo que se guarda para quien entre después: la última clasificación y la última estructura del entrenamiento
+      const pv = this.last.get(a.id), keep = { ...st };
+      if (!rk && pv?.rk) keep.rk = pv.rk;
+      if (st.wk && !st.wk.wp && pv?.wk?.wp) keep.wk = { ...st.wk, wp: pv.wk.wp };
+      this.last.set(a.id, keep);
       this.broadcast('w:' + a.id, { t: 's', id: a.id, ...st });
       await this.pushList(false);
     } else if (m.t === 'hello') {
