@@ -222,6 +222,12 @@ const cleanRk = (k) => {
   const rows = k.rows.slice(0, 8).filter(Array.isArray).map((r) => [int(r[0], 0, 99999), String(r[1] ?? '').slice(0, 20), /^[A-Za-z]{2}$/.test(r[2]) ? String(r[2]).toUpperCase() : '', int(r[3], -86400, 86400), r[4] ? 1 : 0]);
   return rows.length ? { p: int(k.p, 0, 99999), n: int(k.n, 0, 99999), rows } : undefined;
 };
+// Bloque del entrenamiento en curso (lo manda la app en cada estado; si no hay entrenamiento, no viene)
+const cleanWk = (w) => {
+  if (!w || typeof w !== 'object') return undefined;
+  const int = (x, lo, hi) => Math.max(lo, Math.min(hi, Math.round(+x) || 0));
+  return { n: String(w.n ?? '').slice(0, 40), i: int(w.i, 0, 999), c: int(w.c, 0, 999), l: String(w.l ?? '').slice(0, 28), w: int(w.w, 0, 3000), left: int(w.left, 0, 86400), free: w.free ? 1 : 0, k: Math.round(Math.max(0, Math.min(99, +w.k || 0)) * 10) / 10, cad: int(w.cad, 0, 250), ok: w.ok ? 1 : 0 };
+};
 const raceNow = (r, now = Date.now()) => !!r && (!r.start || (now > r.start - RACE_BEFORE && now < r.start + RACE_AFTER));
 // Punto del track más cercano a una posición, buscando primero cerca de donde iba (y hacia delante):
 // así en un recorrido de ida y vuelta o que se cruza consigo mismo no salta al otro lado.
@@ -615,7 +621,9 @@ export class LiveLobby {
       // clasificación (solo rodillo): va al espectador solo cuando llega; la última se guarda para quien entre después
       const rk = a.mode === 'out' ? undefined : cleanRk(m.rk);
       if (rk) st.rk = rk;
-      this.last.set(a.id, rk ? st : this.last.get(a.id)?.rk ? { ...st, rk: this.last.get(a.id).rk } : st);
+      const wk = a.mode === 'out' ? undefined : cleanWk(m.wk);
+      if (wk) st.wk = wk;
+      this.last.set(a.id, rk || !this.last.get(a.id)?.rk ? st : { ...st, rk: this.last.get(a.id).rk });
       this.broadcast('w:' + a.id, { t: 's', id: a.id, ...st });
       await this.pushList(false);
     } else if (m.t === 'hello') {
